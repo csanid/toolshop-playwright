@@ -8,7 +8,10 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  // Workers set to 1, as `ng serve` (dev-mode Angular) handles requests essentially single-threaded, so concurrent
+  // workers don't actually run in parallel against it: they queue up behind it and blow past timeouts that are
+  // otherwise generous. Override with --workers=N to knowingly test under heavier concurrency.
+  workers: 1,
   reporter: 'html',
   timeout: 30_000,
   expect: {

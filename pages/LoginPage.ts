@@ -1,4 +1,4 @@
-import { expect, Locator, Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 
 export class LoginPage {
   readonly page: Page;
@@ -19,9 +19,7 @@ export class LoginPage {
 
   async goto(): Promise<void> {
     await this.page.goto('/auth/login');
-    // Lazy-loaded route chunk requires a more generous timeout under concurrent-worker load against the dev-mode
-    // Angular server
-    await expect(this.form).toBeVisible({ timeout: 15_000 });
+    await this.form.waitFor({ state: 'visible' });
   }
 
   async login(email: string, password: string): Promise<void> {
