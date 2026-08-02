@@ -16,8 +16,11 @@ test('customer can log in via the UI', async ({ page, request }) => {
   // Verify that the admin dashboard isn't displayed to customers
   await expect(page.getByTestId('nav-admin-dashboard')).toHaveCount(0);
 
-  // Verify that the user's first and last names are displayed
+  // Verify that the JWT was persisted to localStorage under the same key the app reads on boot
   const token = await page.evaluate((key) => localStorage.getItem(key), AUTH_TOKEN_KEY);
+  expect(token).toBeTruthy();
+
+  // Verify that the user's first and last names are displayed
   const user = await getCurrentUser(request, token!);
   await expect(page.getByTestId('nav-menu')).toHaveText(`${user.first_name} ${user.last_name}`);
 });
@@ -30,6 +33,10 @@ test('customer login attempt with wrong password shows an error and does not log
   await expect(loginPage.errorMessage).toBeVisible();
   await expect(page).toHaveURL(/\/auth\/login/);
   await expect(page.getByTestId('nav-menu')).toHaveCount(0);
+
+  // A failed login must not create a session
+  const token = await page.evaluate((key) => localStorage.getItem(key), AUTH_TOKEN_KEY);
+  expect(token).toBeNull();
 });
 
 test('admin can log in via the UI and access the admin dashboard', async ({ page }) => {
@@ -40,6 +47,10 @@ test('admin can log in via the UI and access the admin dashboard', async ({ page
   await page.waitForURL(/\/admin\/dashboard/, { timeout: 20_000 });
   await expect(page.getByTestId('nav-menu')).toBeVisible();
   await expect(page.getByTestId('nav-admin-dashboard')).toHaveCount(1);
+
+  // Verify that the JWT was persisted to localStorage under the same key the app reads on boot
+  const token = await page.evaluate((key) => localStorage.getItem(key), AUTH_TOKEN_KEY);
+  expect(token).toBeTruthy();
 });
 
 test('admin login attempt with wrong password shows an error and does not log the user in', async ({ page }) => {
@@ -51,4 +62,8 @@ test('admin login attempt with wrong password shows an error and does not log th
   await expect(page).toHaveURL(/\/auth\/login/);
   await expect(page.getByTestId('nav-menu')).toHaveCount(0);
   await expect(page.getByTestId('nav-admin-dashboard')).toHaveCount(0);
+
+  // A failed login must not create a session
+  const token = await page.evaluate((key) => localStorage.getItem(key), AUTH_TOKEN_KEY);
+  expect(token).toBeNull();
 });
