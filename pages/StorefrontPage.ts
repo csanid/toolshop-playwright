@@ -15,6 +15,8 @@ export class StorefrontPage {
   readonly unitPrice: Locator;
   readonly categoryBadge: Locator;
   readonly brandBadge: Locator;
+  readonly addToCartButton: Locator;
+  readonly addToFavoritesButton: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -37,6 +39,8 @@ export class StorefrontPage {
     // No data-test on the category/brand badges; they're matched by their aria-label instead.
     this.categoryBadge = page.locator('[aria-label="category"]');
     this.brandBadge = page.locator('[aria-label="brand"]');
+    this.addToCartButton = page.getByTestId('add-to-cart');
+    this.addToFavoritesButton = page.getByTestId('add-to-favorites');
   }
 
   async goto(): Promise<void> {
@@ -56,5 +60,30 @@ export class StorefrontPage {
 
   async getProductCount(): Promise<number> {
     return this.productCards.count();
+  }
+
+  // CartService first creates a cart via a bare POST /carts if none exists yet in sessionStorage, then adds the item
+  // via POST /carts/{id}. The code here matches only the second call (with a trailing id segment), which is what
+  // actually confirms the item was added.
+  async addToCart(): Promise<void> {
+    const responsePromise = this.page.waitForResponse(
+      (resp) => /\/carts\/[^/]+$/.test(resp.url()) && resp.request().method() === 'POST'
+    );
+    await this.addToCartButton.click();
+    const response = await responsePromise;
+    if (!response.ok()) {
+      throw new Error(`Add to cart failed: ${response.status()} ${await response.text()}`);
+    }
+  }
+
+  async addToFavorites(): Promise<void> {
+    const responsePromise = this.page.waitForResponse(
+      (resp) => resp.url().endsWith('/favorites') && resp.request().method() === 'POST'
+    );
+    await this.addToFavoritesButton.click();
+    const response = await responsePromise;
+    if (!response.ok()) {
+      throw new Error(`Add to favorites failed: ${response.status()} ${await response.text()}`);
+    }
   }
 }
