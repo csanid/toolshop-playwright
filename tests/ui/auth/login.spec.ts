@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { LoginPage } from '../../pages/LoginPage';
-import { ADMIN_CREDENTIALS, CUSTOMER_CREDENTIALS } from '../../helpers/api/apiClient';
-import { getCurrentUser } from '../../helpers/api/users';
-import { AUTH_TOKEN_KEY } from '../../auth/tokenStorage';
+import { LoginPage } from '../../../pages/LoginPage';
+import { ADMIN_CREDENTIALS, CUSTOMER_CREDENTIALS } from '../../../helpers/api/apiClient';
+import { getCurrentUser } from '../../../helpers/api/users';
+import { AUTH_TOKEN_KEY } from '../../../auth/tokenStorage';
 
 test('customer can log in via the UI', async ({ page, request }) => {
   const loginPage = new LoginPage(page);

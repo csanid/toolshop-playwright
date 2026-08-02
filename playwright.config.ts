@@ -37,14 +37,20 @@ export default defineConfig({
     {
       name: 'smoke',
       use: { ...devices['Desktop Chrome'] },
-      testDir: './tests/smoke',
+      testDir: './tests/ui/smoke',
     },
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testDir: './tests',
+      testDir: './tests/ui',
       testIgnore: '**/smoke/**',
       dependencies: ['setup'],
+    },
+    {
+      // Pure API tests: only use the `request` fixture, no browser/page, no dependency on `setup`
+      // since each test gets its own admin token directly via the auth API helper.
+      name: 'api',
+      testDir: './tests/api',
     },
   ],
 });

@@ -40,16 +40,19 @@ This structure is intentional — follow it rather than substituting a different
   CRUD tests should reuse `ADMIN_STORAGE_STATE` / `CUSTOMER_STORAGE_STATE` from `auth/storageStates.ts`
   via `test.use({ storageState: ... })` rather than logging in per-test. The `chromium` project depends
   on `setup`; `smoke` deliberately does not (see below).
-- `tests/` — organized by feature (`tests/smoke/`, `tests/auth/`, `tests/products/`), not one big file.
-  `tests/auth/login.spec.ts` is the actual UI-login behavior test (admin + customer, via `LoginPage`) —
-  don't confuse it with `auth/api-login.setup.ts`, which is only a fast auth fixture for other suites.
+- `tests/` — split into `tests/ui/` (Playwright UI tests) and `tests/api/` (API-level tests, added
+  later). `tests/ui/` is organized by feature (`smoke/`, `auth/`, `products/`), not one big file.
+  `tests/ui/auth/login.spec.ts` is the actual UI-login behavior test (admin + customer, via
+  `LoginPage`) — don't confuse it with `auth/api-login.setup.ts`, which is only a fast auth fixture
+  for other suites.
 
 ### Playwright projects
 
 - `setup` — runs `auth/*.setup.ts` (API login, storage state).
-- `smoke` — runs `tests/smoke/` only, no dependency on `setup`. Keep it that way; it should always be
-  runnable standalone without the auth setup succeeding first.
-- `chromium` — runs everything else under `tests/` (`testIgnore: '**/smoke/**'`), depends on `setup`.
+- `smoke` — runs `tests/ui/smoke/` only, no dependency on `setup`. Keep it that way; it should always
+  be runnable standalone without the auth setup succeeding first.
+- `chromium` — runs everything else under `tests/ui/` (`testIgnore: '**/smoke/**'`), depends on
+  `setup`. `tests/api/` isn't covered by any project yet.
 
 ## Known app quirks that affect tests
 

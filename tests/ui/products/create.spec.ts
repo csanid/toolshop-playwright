@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { AdminProductsPage, ProductFormData } from '../../pages/AdminProductsPage';
-import { ADMIN_STORAGE_STATE } from '../../auth/storageStates';
-import { buildProductData, ProductData } from '../../fixtures/product.factory';
-import { deleteProduct, getBrands, getCategories, getImages } from '../../helpers/api/products';
-import { getAuthToken } from '../../helpers/api/auth';
-import { ADMIN_CREDENTIALS } from '../../helpers/api/apiClient';
+import { AdminProductsPage, ProductFormData } from '../../../pages/AdminProductsPage';
+import { ADMIN_STORAGE_STATE } from '../../../auth/storageStates';
+import { buildProductData, ProductData } from '../../../fixtures/product.factory';
+import { deleteProduct, getBrands, getCategories, getImages } from '../../../helpers/api/products';
+import { getAuthToken } from '../../../helpers/api/auth';
+import { ADMIN_CREDENTIALS } from '../../../helpers/api/apiClient';
 
 test.use({ storageState: ADMIN_STORAGE_STATE });
 
