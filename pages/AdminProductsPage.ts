@@ -153,6 +153,12 @@ export class AdminProductsPage {
     return this.page.getByText('Product saved!');
   }
 
+  // Client-side required-field errors and the backend validation error banner both render as plain text with no
+  // data-test, so this matches on the exact message.
+  fieldError(message: string): Locator {
+    return this.page.getByText(message, { exact: true });
+  }
+
   async createProduct(data: ProductFormData): Promise<void> {
     await this.gotoAdd();
     await this.fillProductForm(data);

@@ -75,8 +75,9 @@ seconds. Pass `--workers=N` if you want to deliberately test under heavier concu
 ## Stretch goals
 
 - In addition to the specified requirements (coverage of basic auth and admin CRUD flows), the suite also includes:
-  - Tests for valid and invalid login with admin email for stronger coverage of the auth flow
+  - Implementation of session token verification and tests for valid and invalid login with admin email for stronger coverage of the auth flow.
   - API tests for product CRUD with clean setup and teardown of test data.
+  - UI tests covering validation for the product creation flow, including negative scenarios and edge cases.
   - GitHub Actions CI/CD pipeline that runs the suite on every push and pull request, with a full HTML report artifact.
 
 ## What next
