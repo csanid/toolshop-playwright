@@ -16,13 +16,13 @@ test('customer can log in via the UI', async ({ page, request }) => {
   // Verify that the admin dashboard isn't displayed to customers
   await expect(page.getByTestId('nav-admin-dashboard')).toHaveCount(0);
 
-  // Pull the expected first and last names from the backend instead of hardcoding them
+  // Verify that the user's first and last names are displayed
   const token = await page.evaluate((key) => localStorage.getItem(key), AUTH_TOKEN_KEY);
   const user = await getCurrentUser(request, token!);
   await expect(page.getByTestId('nav-menu')).toHaveText(`${user.first_name} ${user.last_name}`);
 });
 
-test('customer login attempt with wrong password shows an error', async ({ page }) => {
+test('customer login attempt with wrong password shows an error and does not log the user in', async ({ page }) => {
   const loginPage = new LoginPage(page);
   await loginPage.goto();
   await loginPage.login(CUSTOMER_CREDENTIALS.email, 'wrong-password');
@@ -42,7 +42,7 @@ test('admin can log in via the UI and access the admin dashboard', async ({ page
   await expect(page.getByTestId('nav-admin-dashboard')).toHaveCount(1);
 });
 
-test('admin login attempt with wrong password shows an error', async ({ page }) => {
+test('admin login attempt with wrong password shows an error and does not log the user in', async ({ page }) => {
   const loginPage = new LoginPage(page);
   await loginPage.goto();
   await loginPage.login(ADMIN_CREDENTIALS.email, 'wrong-password');
@@ -50,4 +50,5 @@ test('admin login attempt with wrong password shows an error', async ({ page }) 
   await expect(loginPage.errorMessage).toBeVisible();
   await expect(page).toHaveURL(/\/auth\/login/);
   await expect(page.getByTestId('nav-menu')).toHaveCount(0);
+  await expect(page.getByTestId('nav-admin-dashboard')).toHaveCount(0);
 });

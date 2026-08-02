@@ -31,7 +31,7 @@ test.describe('Admin product delete', () => {
     product = await createProduct(request, token, productData);
   });
 
-  test('admin can delete a product via the UI and it disappears from admin list and storefront', async ({ page }) => {
+  test('admin can delete a product and it disappears from admin list and storefront', async ({ page }) => {
     const adminProducts = new AdminProductsPage(page);
     await adminProducts.deleteProductByName(product.name);
     await expect(adminProducts.rowByName(product.name)).toHaveCount(0);

@@ -11,11 +11,10 @@ test.use({ storageState: ADMIN_STORAGE_STATE });
 test.describe('Admin product create', () => {
   let productData: ProductData;
   let formData: ProductFormData;
-  let categoryName: string;
-  let brandName: string;
   let createdProductId: string | undefined;
 
   test.beforeEach(async ({ request }) => {
+    // Create a product object for the test
     const [brands, categories, images] = await Promise.all([
       getBrands(request),
       getCategories(request),
@@ -24,8 +23,6 @@ test.describe('Admin product create', () => {
     const brand = brands[0];
     const category = categories[0];
     const image = images[0];
-    brandName = brand.name;
-    categoryName = category.name;
 
     productData = buildProductData({
       category_id: category.id,

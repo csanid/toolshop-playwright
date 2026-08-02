@@ -44,7 +44,7 @@ test.describe('Admin product update', () => {
     await deleteProduct(request, token, product.id);
   });
 
-  test('admin can update a product name and price via the UI', async ({ page }) => {
+  test('admin can update a product name and price', async ({ page }) => {
     const adminProducts = new AdminProductsPage(page);
     await adminProducts.updateNameAndPrice(product.id, product.name, updatedName, updatedPrice, {
       brandId,
@@ -56,10 +56,12 @@ test.describe('Admin product update', () => {
     await adminProducts.goto();
     await adminProducts.search(updatedName);
 
+    // Verify updated product is displayed correctly in admin list
     const row = adminProducts.rowByName(updatedName);
     await expect(adminProducts.nameCell(row)).toHaveText(updatedName);
     await expect(adminProducts.priceCell(row)).toContainText(updatedPrice);
 
+    // Verify updated product is displayed correctly in storefront
     const storefront = new StorefrontPage(page);
     await storefront.goto();
     await storefront.search(updatedName);
