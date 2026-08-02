@@ -79,10 +79,16 @@ In addition to the specified requirements (coverage of basic auth and admin CRUD
   - **API tests** for product CRUD with clean setup and teardown of test data.
   - UI tests covering **validation** for the **product creation flow**, including negative scenarios and edge cases.
   - Additional coverage for **admin and customer functionality**: verifying that the admin dashboard renders its expected sections, and that customers can add products to their cart and favorites.  
-  - GitHub Actions **CI/CD pipeline** that runs the suite on every push and pull request, with a full HTML report artifact.
+  - GitHub Actions **CI/CD pipeline** that runs the suite on every push and pull request, with a full HTML report artifact. The provided workflow is a basic example showing how the suite wires into a pipeline. It doesn't bring up the app under test.
 
 ## What the suite should cover next
 
 - Full checkout flow: sign-in step, address step, payment and the resulting order.
 - Order management: dashboard view, search and edit features.
 - Storefront filtering and sorting: category, brand, price range and sustainability.
+
+## Test results
+![Playwright HTML report showing all tests passing](docs/images/report-1.PNG)
+![Playwright HTML report showing all tests passing](docs/images/report-2.PNG)
+![Playwright HTML report showing all tests passing](docs/images/report-3.PNG)
+![Playwright HTML report showing all tests passing](docs/images/report-4.PNG)
