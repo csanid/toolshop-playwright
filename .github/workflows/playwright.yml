@@ -4,22 +4,96 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+
+env:
+  AUT_TAG: '2.3'
+  AUT_DIR: aut
+
 jobs:
   test:
-    timeout-minutes: 60
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
+    - name: Checkout test repo
+      uses: actions/checkout@v5
+
+    - name: Checkout app-under-test (practice-software-testing @ ${{ env.AUT_TAG }})
+      uses: actions/checkout@v5
+      with:
+        repository: testsmith-io/practice-software-testing
+        ref: ${{ env.AUT_TAG }}
+        path: ${{ env.AUT_DIR }}
+
+    # tag 2.3's committed Docker files don't run out of the box on a fresh clone. Both fixes below are
+    # documented as known, not-yet-upstreamed issues in this repo's README ("Known setup issues") and
+    # are applied here rather than committed into the read-only, upstream AUT checkout.
+    - name: Apply known AUT Docker fixes (not yet committed upstream, see README "Known setup issues")
+      working-directory: ${{ env.AUT_DIR }}
+      run: |
+        # 1. Angular CLI in this tag requires Node 22.22.3+; the pinned base image is Node 20.
+        sed -i 's/FROM node:20.19-alpine as base/FROM node:22-alpine as base/' _docker/ui.docker
+
+        # 2. The `web` (nginx) service mounts an orphaned named volume instead of the same bind mount
+        #    `laravel-api` uses, so nginx has no files to serve and the API returns 500s with no logs.
+        sed -i 's#- laravel-api:/var/www#- ./${SPRINT}/API:/var/www:cached#' docker-compose.yml
+        sed -i '/^volumes:$/,$d' docker-compose.yml
+
+        grep -n "FROM node" _docker/ui.docker
+        grep -n "var/www" docker-compose.yml
+
+    - name: Set up Node
+      uses: actions/setup-node@v5
       with:
         node-version: lts/*
+
     - name: Install dependencies
       run: npm ci
+
     - name: Install Playwright Browsers
       run: npx playwright install --with-deps
+
+    - name: Bring up the Toolshop stack
+      working-directory: ${{ env.AUT_DIR }}
+      run: |
+        # composer/mailcatcher/cron/phpmyadmin are excluded from this initial `up`: composer is run as
+        # its own blocking step below (running it via `up -d` races the explicit run against the
+        # background one-shot container over the same bind-mounted vendor/ dir), and the rest are dev
+        # conveniences not needed to serve the app for the test run.
+        docker compose up -d --build mariadb laravel-api web angular-ui
+        docker compose run --rm composer
+
+    - name: Fix storage/bootstrap-cache permissions
+      working-directory: ${{ env.AUT_DIR }}
+      run: |
+        # storage/ and bootstrap/cache/ are owned by the CI runner's checkout uid, which doesn't match
+        # the php-fpm container's www-data uid, so writes (including error logging) fail silently.
+        docker compose exec -T -u root laravel-api chmod -R ug+rwX storage bootstrap/cache
+
+    - name: Migrate and seed the database
+      working-directory: ${{ env.AUT_DIR }}
+      run: docker compose exec -T laravel-api php artisan migrate:fresh --seed
+
+    - name: Wait for the app to be healthy
+      working-directory: ${{ env.AUT_DIR }}
+      run: |
+        timeout=300
+        elapsed=0
+        until curl -sf -o /dev/null http://localhost:8091/products; do
+          if [ "$elapsed" -ge "$timeout" ]; then
+            echo "API did not become healthy within ${timeout}s"
+            docker compose logs --tail=200
+            exit 1
+          fi
+          echo "Waiting for API to be ready... (${elapsed}s elapsed)"
+          sleep 5
+          elapsed=$((elapsed + 5))
+        done
+        echo "API is up."
+
     - name: Run Playwright tests
       run: npx playwright test
-    - uses: actions/upload-artifact@v4
+
+    - uses: actions/upload-artifact@v5
       if: ${{ !cancelled() }}
       with:
         name: playwright-report
