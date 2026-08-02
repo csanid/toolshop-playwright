@@ -112,22 +112,32 @@ export class AdminProductsPage {
       await this.co2RatingSelect.selectOption(data.co2Rating);
     }
     if (data.brandId) {
+      await this.waitForOption(this.brandSelect, data.brandId);
       await this.brandSelect.selectOption(data.brandId);
     }
     if (data.categoryId) {
+      await this.waitForOption(this.categorySelect, data.categoryId);
       await this.categorySelect.selectOption(data.categoryId);
     }
     if (data.productImageId) {
+      await this.waitForOption(this.productImageSelect, data.productImageId);
       await this.productImageSelect.selectOption(data.productImageId);
     }
+  }
+
+  // As brand/category/image options load via independent, uncoordinated API calls, the target <option> may not exist
+  // in the DOM yet when the form is first filled. Playwright's own selectOption() retries internally, but only for
+  // actionTimeout (10s). For better reliability, this method waits for the specific option to attach first.
+  private async waitForOption(select: Locator, value: string): Promise<void> {
+    await select.locator(`option[value="${value}"]`).waitFor({ state: 'attached' });
   }
 
   async submit(): Promise<void> {
     await this.submitButton.click();
   }
 
-  // The admin table has no data-test attributes on its <td> cells, so rows are located by their
-  // rendered text and cells by column position (Id, Name, Stock, Price, Actions).
+  // The admin table has no data-test attributes on its <td> cells, so rows are located by their rendered text and
+  // cells by column position (Id, Name, Stock, Price, Actions).
   rowByName(name: string): Locator {
     return this.page.locator('tbody tr', { hasText: name });
   }
