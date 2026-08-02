@@ -27,16 +27,33 @@ jobs:
     # tag 2.3's committed Docker files don't run out of the box on a fresh clone. Both fixes below are
     # documented as known, not-yet-upstreamed issues in this repo's README ("Known setup issues") and
     # are applied here rather than committed into the read-only, upstream AUT checkout.
+    #
+    # Each sed is followed by a grep check: sed -i exits 0 even when its pattern matches nothing, so an
+    # upstream reformat could silently leave the file unpatched and this step would report success
+    # while the stack still runs broken. These checks fail the build loudly instead.
     - name: Apply known AUT Docker fixes (not yet committed upstream, see README "Known setup issues")
       working-directory: ${{ env.AUT_DIR }}
       run: |
         # 1. Angular CLI in this tag requires Node 22.22.3+; the pinned base image is Node 20.
         sed -i 's/FROM node:20.19-alpine as base/FROM node:22-alpine as base/' _docker/ui.docker
+        grep -q '^FROM node:22-alpine as base$' _docker/ui.docker || {
+          echo "::error::ui.docker Node version patch did not apply, upstream file may have changed"
+          exit 1
+        }
 
         # 2. The `web` (nginx) service mounts an orphaned named volume instead of the same bind mount
         #    `laravel-api` uses, so nginx has no files to serve and the API returns 500s with no logs.
         sed -i 's#- laravel-api:/var/www#- ./${SPRINT}/API:/var/www:cached#' docker-compose.yml
+        grep -q '^\s*- \./\${SPRINT}/API:/var/www:cached$' docker-compose.yml || {
+          echo "::error::docker-compose.yml web volume patch did not apply, upstream file may have changed"
+          exit 1
+        }
+
         sed -i '/^volumes:$/,$d' docker-compose.yml
+        grep -q '^volumes:$' docker-compose.yml && {
+          echo "::error::docker-compose.yml still has the orphaned volumes: block after patching"
+          exit 1
+        }
 
         grep -n "FROM node" _docker/ui.docker
         grep -n "var/www" docker-compose.yml
@@ -54,13 +71,33 @@ jobs:
 
     - name: Bring up the Toolshop stack
       working-directory: ${{ env.AUT_DIR }}
+      # The full stack is started, not a narrowed service list: the `web` (nginx) container's config has
+      # a second server block that fastcgi_passes to a `phpmyadmin` upstream, and nginx refuses to start
+      # at all if that hostname doesn't resolve, taking the API port down with it.
+      run: docker compose up -d --build
+
+    - name: Wait for composer install to finish
+      working-directory: ${{ env.AUT_DIR }}
       run: |
-        # composer/mailcatcher/cron/phpmyadmin are excluded from this initial `up`: composer is run as
-        # its own blocking step below (running it via `up -d` races the explicit run against the
-        # background one-shot container over the same bind-mounted vendor/ dir), and the rest are dev
-        # conveniences not needed to serve the app for the test run.
-        docker compose up -d --build mariadb laravel-api web angular-ui
-        docker compose run --rm composer
+        # The `composer` service installs PHP dependencies in the background as its own one-shot
+        # container, writing into the same bind-mounted directory laravel-api serves from. Migrating
+        # needs vendor/autoload.php to exist first, and since it's a bind mount, its presence on the
+        # runner's filesystem is a reliable signal that the install actually finished.
+        SPRINT=$(grep '^SPRINT=' .env | cut -d= -f2)
+        VENDOR_AUTOLOAD="${SPRINT}/API/vendor/autoload.php"
+        timeout=300
+        elapsed=0
+        until [ -f "$VENDOR_AUTOLOAD" ]; do
+          if [ "$elapsed" -ge "$timeout" ]; then
+            echo "composer install did not finish within ${timeout}s"
+            docker compose logs composer --tail=200
+            exit 1
+          fi
+          echo "Waiting for composer install to finish... (${elapsed}s elapsed)"
+          sleep 5
+          elapsed=$((elapsed + 5))
+        done
+        echo "composer install finished."
 
     - name: Fix storage/bootstrap-cache permissions
       working-directory: ${{ env.AUT_DIR }}
