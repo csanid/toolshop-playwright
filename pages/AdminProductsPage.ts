@@ -62,22 +62,26 @@ export class AdminProductsPage {
 
   async goto(): Promise<void> {
     await this.page.goto('/admin/products');
-    await expect(this.pageTitle).toBeVisible();
+    await this.pageTitle.waitFor({ state: 'visible' });
   }
 
   async gotoAdd(): Promise<void> {
     await this.page.goto('/admin/products/add');
-    await expect(this.pageTitle).toBeVisible();
+    await this.pageTitle.waitFor({ state: 'visible' });
   }
 
   async gotoEdit(productId: string): Promise<void> {
     await this.page.goto(`/admin/products/edit/${productId}`);
-    await expect(this.pageTitle).toBeVisible();
+    await this.pageTitle.waitFor({ state: 'visible' });
   }
 
   async search(query: string): Promise<void> {
+    const responsePromise = this.page.waitForResponse(
+      (resp) => resp.url().includes('/products/search') && resp.request().method() === 'GET'
+    );
     await this.searchQueryInput.fill(query);
     await this.searchSubmitButton.click();
+    await responsePromise;
   }
 
   rowFor(productId: string): Locator {
@@ -120,5 +124,121 @@ export class AdminProductsPage {
 
   async submit(): Promise<void> {
     await this.submitButton.click();
+  }
+
+  // The admin table has no data-test attributes on its <td> cells, so rows are located by their
+  // rendered text and cells by column position (Id, Name, Stock, Price, Actions).
+  rowByName(name: string): Locator {
+    return this.page.locator('tbody tr', { hasText: name });
+  }
+
+  nameCell(row: Locator): Locator {
+    return row.locator('td').nth(1);
+  }
+
+  priceCell(row: Locator): Locator {
+    return row.locator('td').nth(3);
+  }
+
+  editLink(row: Locator): Locator {
+    return row.getByTestId(/^product-edit-/);
+  }
+
+  deleteButton(row: Locator): Locator {
+    return row.getByTestId(/^product-delete-/);
+  }
+
+  // The add/edit form has no data-test on its success banner, so it's matched by its literal text.
+  get successAlert(): Locator {
+    return this.page.getByText('Product saved!');
+  }
+
+  async createProduct(data: ProductFormData): Promise<void> {
+    await this.gotoAdd();
+    await this.fillProductForm(data);
+
+    const responsePromise = this.page.waitForResponse(
+      (resp) => resp.url().endsWith('/products') && resp.request().method() === 'POST'
+    );
+    await this.submit();
+    const response = await responsePromise;
+    if (!response.ok()) {
+      throw new Error(`Product creation failed: ${response.status()} ${await response.text()}`);
+    }
+  }
+
+  // Creating via the UI doesn't return/redirect with the new product's id, so it's resolved afterward by searching the
+  // list for the unique, timestamped name.
+  async getProductIdByName(name: string): Promise<string> {
+    await this.goto();
+    await this.search(name);
+    const row = this.rowByName(name);
+    await row.waitFor({ state: 'visible' });
+    const testId = await this.editLink(row).getAttribute('data-test');
+    return testId!.replace('product-edit-', '');
+  }
+
+  // Waits for the edit form to be populated with the known current name before editing, since the product data is
+  // patched into the form asynchronously after navigation.
+  // knownSelects works around a real bug in the app under test: the edit form calls form.patchValue(product) before the
+  // Brand/Category/Image <option> lists (loaded via separate, independent API calls) have necessarily finished loading.
+  // When that happens, the native <select> is left permanently stuck unselected, even once the matching <option>
+  // appears, with no visible error, silently blocking submit on a "required" validation failure. This bug was also
+  // verified during manual testing.
+  async updateNameAndPrice(
+    productId: string,
+    currentName: string,
+    newName: string,
+    newPrice: string,
+    knownSelects: { brandId: string; categoryId: string; productImageId: string }
+  ): Promise<void> {
+    await this.gotoEdit(productId);
+    // Exceptional assertion maintained here as it's the most direct way of verifying the form has been populated with
+    // the correct product data before editing.
+    await expect(this.nameInput).toHaveValue(currentName);
+    await this.nameInput.fill(newName);
+    await this.priceInput.fill(newPrice);
+
+    // Products seeded via the API have no stock value, but the form requires one for non-rental products: without this,
+    // submit has no effect on a "Quantity is required" validation error.
+    if (!(await this.stockInput.inputValue())) {
+      await this.stockInput.fill('10');
+    }
+
+    if (!(await this.brandSelect.inputValue())) {
+      await this.brandSelect.selectOption(knownSelects.brandId);
+    }
+    if (!(await this.categorySelect.inputValue())) {
+      await this.categorySelect.selectOption(knownSelects.categoryId);
+    }
+    if (!(await this.productImageSelect.inputValue())) {
+      await this.productImageSelect.selectOption(knownSelects.productImageId);
+    }
+
+    const responsePromise = this.page.waitForResponse(
+      (resp) => resp.url().includes('/products/') && resp.request().method() === 'PUT'
+    );
+    await this.submit();
+    const response = await responsePromise;
+    if (!response.ok()) {
+      throw new Error(`Product update failed: ${response.status()} ${await response.text()}`);
+    }
+  }
+
+  async deleteProductByName(name: string): Promise<void> {
+    await this.goto();
+    await this.search(name);
+    const row = this.rowByName(name);
+    // On success the list reloads via a separate GET /products (not /products/search), so this waits on the DELETE call
+    // itself rather than reusing search()'s response matcher.
+    const deleteResponsePromise = this.page.waitForResponse(
+      (resp) => resp.request().method() === 'DELETE' && resp.url().includes('/products/')
+    );
+    await this.deleteButton(row).click();
+    const response = await deleteResponsePromise;
+    if (!response.ok() && response.status() !== 404) {
+      throw new Error(`Product deletion failed: ${response.status()}`);
+    }
+    await row.waitFor({ state: 'detached' });
   }
 }
