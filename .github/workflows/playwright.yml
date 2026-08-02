@@ -76,39 +76,62 @@ jobs:
       # at all if that hostname doesn't resolve, taking the API port down with it.
       run: docker compose up -d --build
 
-    - name: Wait for composer install to finish
+    - name: Wait for composer install to fully finish
       working-directory: ${{ env.AUT_DIR }}
       run: |
-        # The `composer` service installs PHP dependencies in the background as its own one-shot
-        # container, writing into the same bind-mounted directory laravel-api serves from. Migrating
-        # needs vendor/autoload.php to exist first, and since it's a bind mount, its presence on the
-        # runner's filesystem is a reliable signal that the install actually finished.
-        SPRINT=$(grep '^SPRINT=' .env | cut -d= -f2)
-        VENDOR_AUTOLOAD="${SPRINT}/API/vendor/autoload.php"
-        timeout=300
-        elapsed=0
-        until [ -f "$VENDOR_AUTOLOAD" ]; do
-          if [ "$elapsed" -ge "$timeout" ]; then
-            echo "composer install did not finish within ${timeout}s"
-            docker compose logs composer --tail=200
-            exit 1
-          fi
-          echo "Waiting for composer install to finish... (${elapsed}s elapsed)"
-          sleep 5
-          elapsed=$((elapsed + 5))
-        done
-        echo "composer install finished."
+        # `composer` is a one-shot service running:
+        #   composer install ... && chown -R www-data /var/www && chmod 777 /var/www
+        # `composer install` itself triggers the post-autoload-dump hook (`artisan package:discover`),
+        # which writes into bootstrap/cache -- and this happens AFTER vendor/autoload.php already
+        # exists, so waiting on that file alone let the permission-fix step below run too early.
+        # Worse, composer's own trailing `chown -R www-data /var/www` then runs afterward using
+        # composer's own image's uid mapping for "www-data" (not laravel-api's, which is remapped to
+        # uid 1000 in _docker/api.docker), silently re-breaking ownership again after our fix.
+        #
+        # `docker wait` blocks until the container has actually exited, with its real exit code --
+        # including if it had already exited by the time we call it, so there's no race here. That
+        # makes it the one signal that's true only once composer's entire chain above has finished.
+        COMPOSER_CONTAINER=$(docker compose ps -a -q composer)
+        if [ -z "$COMPOSER_CONTAINER" ]; then
+          echo "::error::Could not find the composer container"
+          exit 1
+        fi
+
+        COMPOSER_EXIT_CODE=$(docker wait "$COMPOSER_CONTAINER")
+        if [ "$COMPOSER_EXIT_CODE" != "0" ]; then
+          echo "::error::composer install failed with exit code $COMPOSER_EXIT_CODE"
+          docker compose logs composer --tail=200
+          exit 1
+        fi
+        echo "composer install (including post-install scripts and its own chown/chmod) finished."
 
     - name: Fix storage/bootstrap-cache permissions
       working-directory: ${{ env.AUT_DIR }}
       run: |
-        # storage/ and bootstrap/cache/ are owned by the CI runner's checkout uid, which doesn't match
-        # the php-fpm container's www-data uid, so writes (including error logging) fail silently.
+        # storage/ and bootstrap/cache/ end up owned by a uid that doesn't match the laravel-api
+        # container's actual www-data (uid 1000), so writes -- including error logging -- fail
+        # silently. This must run after composer has fully exited (previous step), otherwise
+        # composer's own chown runs afterward and undoes it.
         docker compose exec -T -u root laravel-api chmod -R ug+rwX storage bootstrap/cache
+
+    - name: Clear cached config/routes so they regenerate under the fixed permissions
+      working-directory: ${{ env.AUT_DIR }}
+      run: |
+        # Belt-and-suspenders: package:discover (run by composer, before the fix above) may have left
+        # bootstrap/cache files behind. optimize:clear wipes config/route/view/event caches outright,
+        # so the next request regenerates them fresh as www-data under the now-correct permissions
+        # instead of trusting whatever composer left there.
+        docker compose exec -T laravel-api php artisan optimize:clear
 
     - name: Migrate and seed the database
       working-directory: ${{ env.AUT_DIR }}
       run: docker compose exec -T laravel-api php artisan migrate:fresh --seed
+
+    - name: Re-apply the permission fix before the health check
+      working-directory: ${{ env.AUT_DIR }}
+      run: |
+        # Final safety net: migrate/seed also writes to storage (logs, cache). Cheap to repeat.
+        docker compose exec -T -u root laravel-api chmod -R ug+rwX storage bootstrap/cache
 
     - name: Wait for the app to be healthy
       working-directory: ${{ env.AUT_DIR }}
