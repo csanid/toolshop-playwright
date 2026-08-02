@@ -4,155 +4,21 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
-
-env:
-  AUT_TAG: '2.3'
-  AUT_DIR: aut
-
 jobs:
   test:
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout test repo
-      uses: actions/checkout@v5
-
-    - name: Checkout app-under-test (practice-software-testing @ ${{ env.AUT_TAG }})
-      uses: actions/checkout@v5
-      with:
-        repository: testsmith-io/practice-software-testing
-        ref: ${{ env.AUT_TAG }}
-        path: ${{ env.AUT_DIR }}
-
-    # tag 2.3's committed Docker files don't run out of the box on a fresh clone. Both fixes below are
-    # documented as known, not-yet-upstreamed issues in this repo's README ("Known setup issues") and
-    # are applied here rather than committed into the read-only, upstream AUT checkout.
-    #
-    # Each sed is followed by a grep check: sed -i exits 0 even when its pattern matches nothing, so an
-    # upstream reformat could silently leave the file unpatched and this step would report success
-    # while the stack still runs broken. These checks fail the build loudly instead.
-    - name: Apply known AUT Docker fixes (not yet committed upstream, see README "Known setup issues")
-      working-directory: ${{ env.AUT_DIR }}
-      run: |
-        # 1. Angular CLI in this tag requires Node 22.22.3+; the pinned base image is Node 20.
-        sed -i 's/FROM node:20.19-alpine as base/FROM node:22-alpine as base/' _docker/ui.docker
-        grep -q '^FROM node:22-alpine as base$' _docker/ui.docker || {
-          echo "::error::ui.docker Node version patch did not apply, upstream file may have changed"
-          exit 1
-        }
-
-        # 2. The `web` (nginx) service mounts an orphaned named volume instead of the same bind mount
-        #    `laravel-api` uses, so nginx has no files to serve and the API returns 500s with no logs.
-        sed -i 's#- laravel-api:/var/www#- ./${SPRINT}/API:/var/www:cached#' docker-compose.yml
-        grep -q '^\s*- \./\${SPRINT}/API:/var/www:cached$' docker-compose.yml || {
-          echo "::error::docker-compose.yml web volume patch did not apply, upstream file may have changed"
-          exit 1
-        }
-
-        sed -i '/^volumes:$/,$d' docker-compose.yml
-        grep -q '^volumes:$' docker-compose.yml && {
-          echo "::error::docker-compose.yml still has the orphaned volumes: block after patching"
-          exit 1
-        }
-
-        grep -n "FROM node" _docker/ui.docker
-        grep -n "var/www" docker-compose.yml
-
-    - name: Set up Node
-      uses: actions/setup-node@v5
+    - uses: actions/checkout@v5
+    - uses: actions/setup-node@v5
       with:
         node-version: lts/*
-
     - name: Install dependencies
       run: npm ci
-
     - name: Install Playwright Browsers
       run: npx playwright install --with-deps
-
-    - name: Bring up the Toolshop stack
-      working-directory: ${{ env.AUT_DIR }}
-      # The full stack is started, not a narrowed service list: the `web` (nginx) container's config has
-      # a second server block that fastcgi_passes to a `phpmyadmin` upstream, and nginx refuses to start
-      # at all if that hostname doesn't resolve, taking the API port down with it.
-      run: docker compose up -d --build
-
-    - name: Wait for composer install to fully finish
-      working-directory: ${{ env.AUT_DIR }}
-      run: |
-        # `composer` is a one-shot service running:
-        #   composer install ... && chown -R www-data /var/www && chmod 777 /var/www
-        # `composer install` itself triggers the post-autoload-dump hook (`artisan package:discover`),
-        # which writes into bootstrap/cache -- and this happens AFTER vendor/autoload.php already
-        # exists, so waiting on that file alone let the permission-fix step below run too early.
-        # Worse, composer's own trailing `chown -R www-data /var/www` then runs afterward using
-        # composer's own image's uid mapping for "www-data" (not laravel-api's, which is remapped to
-        # uid 1000 in _docker/api.docker), silently re-breaking ownership again after our fix.
-        #
-        # `docker wait` blocks until the container has actually exited, with its real exit code --
-        # including if it had already exited by the time we call it, so there's no race here. That
-        # makes it the one signal that's true only once composer's entire chain above has finished.
-        COMPOSER_CONTAINER=$(docker compose ps -a -q composer)
-        if [ -z "$COMPOSER_CONTAINER" ]; then
-          echo "::error::Could not find the composer container"
-          exit 1
-        fi
-
-        COMPOSER_EXIT_CODE=$(docker wait "$COMPOSER_CONTAINER")
-        if [ "$COMPOSER_EXIT_CODE" != "0" ]; then
-          echo "::error::composer install failed with exit code $COMPOSER_EXIT_CODE"
-          docker compose logs composer --tail=200
-          exit 1
-        fi
-        echo "composer install (including post-install scripts and its own chown/chmod) finished."
-
-    - name: Fix storage/bootstrap-cache permissions
-      working-directory: ${{ env.AUT_DIR }}
-      run: |
-        # storage/ and bootstrap/cache/ end up owned by a uid that doesn't match the laravel-api
-        # container's actual www-data (uid 1000), so writes -- including error logging -- fail
-        # silently. This must run after composer has fully exited (previous step), otherwise
-        # composer's own chown runs afterward and undoes it.
-        docker compose exec -T -u root laravel-api chmod -R ug+rwX storage bootstrap/cache
-
-    - name: Clear cached config/routes so they regenerate under the fixed permissions
-      working-directory: ${{ env.AUT_DIR }}
-      run: |
-        # Belt-and-suspenders: package:discover (run by composer, before the fix above) may have left
-        # bootstrap/cache files behind. optimize:clear wipes config/route/view/event caches outright,
-        # so the next request regenerates them fresh as www-data under the now-correct permissions
-        # instead of trusting whatever composer left there.
-        docker compose exec -T laravel-api php artisan optimize:clear
-
-    - name: Migrate and seed the database
-      working-directory: ${{ env.AUT_DIR }}
-      run: docker compose exec -T laravel-api php artisan migrate:fresh --seed
-
-    - name: Re-apply the permission fix before the health check
-      working-directory: ${{ env.AUT_DIR }}
-      run: |
-        # Final safety net: migrate/seed also writes to storage (logs, cache). Cheap to repeat.
-        docker compose exec -T -u root laravel-api chmod -R ug+rwX storage bootstrap/cache
-
-    - name: Wait for the app to be healthy
-      working-directory: ${{ env.AUT_DIR }}
-      run: |
-        timeout=300
-        elapsed=0
-        until curl -sf -o /dev/null http://localhost:8091/products; do
-          if [ "$elapsed" -ge "$timeout" ]; then
-            echo "API did not become healthy within ${timeout}s"
-            docker compose logs --tail=200
-            exit 1
-          fi
-          echo "Waiting for API to be ready... (${elapsed}s elapsed)"
-          sleep 5
-          elapsed=$((elapsed + 5))
-        done
-        echo "API is up."
-
     - name: Run Playwright tests
       run: npx playwright test
-
     - uses: actions/upload-artifact@v5
       if: ${{ !cancelled() }}
       with:
